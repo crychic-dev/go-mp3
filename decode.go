@@ -50,8 +50,26 @@ func (d *Decoder) readFrame() error {
 		}
 		return err
 	}
-	d.buf = append(d.buf, d.frame.Decode()...)
+	d.buf = appendFloat32AsS16Stereo(d.buf, d.frame.Decode(), d.frame.Channels())
 	return nil
+}
+
+func appendFloat32AsS16Stereo(dst []byte, pcm []float32, nch int) []byte {
+	for _, v := range pcm {
+		samp := int(v * 32767)
+		if samp > 32767 {
+			samp = 32767
+		} else if samp < -32767 {
+			samp = -32767
+		}
+		s := int16(samp)
+		if nch == 1 {
+			dst = append(dst, byte(s), byte(s>>8), byte(s), byte(s>>8))
+		} else {
+			dst = append(dst, byte(s), byte(s>>8))
+		}
+	}
+	return dst
 }
 
 // Read is io.Reader's Read.
