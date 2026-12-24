@@ -121,7 +121,6 @@ func getScaleFactorsMpeg2(m *bits.Bits, header frameheader.FrameHeader, sideInfo
 
 	for ch := 0; ch < nch; ch++ {
 		part_2_start := m.BitPos()
-		numbits := 0
 		slen := nSlen2[sideInfo.ScalefacCompress[0][ch]]
 		sideInfo.Preflag[0][ch] = (slen >> 15) & 0x1
 
@@ -133,38 +132,31 @@ func getScaleFactorsMpeg2(m *bits.Bits, header frameheader.FrameHeader, sideInfo
 			}
 		}
 
-		var scaleFactors []int
 		d := (slen >> 12) & 0x7
-
+		var sf [39]int
+		k := 0
 		for i := 0; i < 4; i++ {
 			num := slen & 0x7
 			slen >>= 3
-			if num > 0 {
-				for j := 0; j < scalefacSizesMpeg2[n][d][i]; j++ {
-					scaleFactors = append(scaleFactors, m.Bits(num))
+			for j := 0; j < scalefacSizesMpeg2[n][d][i]; j++ {
+				if num > 0 {
+					sf[k] = m.Bits(num)
 				}
-				numbits += scalefacSizesMpeg2[n][d][i] * num
-			} else {
-				for j := 0; j < scalefacSizesMpeg2[n][d][i]; j++ {
-					scaleFactors = append(scaleFactors, 0)
-				}
+				k++
 			}
 		}
-
-		n = (n << 1) + 1
-		for i := 0; i < n; i++ {
-			scaleFactors = append(scaleFactors, 0)
-		}
-
-		if len(scaleFactors) == 22 {
-			for i := 0; i < 22; i++ {
-				md.ScalefacL[0][ch][i] = scaleFactors[i]
+		switch n {
+		case 0:
+			copy(md.ScalefacL[0][ch][:21], sf[:21])
+		case 1:
+			for x := 0; x < 12; x++ {
+				copy(md.ScalefacS[0][ch][x][:], sf[x*3:x*3+3])
 			}
-		} else {
-			for x := 0; x < 13; x++ {
-				for i := 0; i < 3; i++ {
-					md.ScalefacS[0][ch][x][i] = scaleFactors[(x*3)+i]
-				}
+		default:
+			// Mixed blocks: six long bands, then the short bands from 3 on.
+			copy(md.ScalefacL[0][ch][:6], sf[:6])
+			for x := 3; x < 12; x++ {
+				copy(md.ScalefacS[0][ch][x][:], sf[6+(x-3)*3:9+(x-3)*3])
 			}
 		}
 
