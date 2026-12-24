@@ -17,7 +17,7 @@ package huffman
 import (
 	"fmt"
 
-	"github.com/hajimehoshi/go-mp3/internal/bits"
+	"github.com/crychic-dev/go-mp3/internal/bits"
 )
 
 var huffmanTable = []uint16{
