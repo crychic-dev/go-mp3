@@ -33,6 +33,10 @@ type MainData struct {
 	ScalefacL [2][2][22]int      // 0-4 bits
 	ScalefacS [2][2][13][3]int   // 0-4 bits
 	Is        [2][2][576]float32 // Huffman coded freq. lines
+	// IntensityScale is the lowest bit of the right channel's
+	// scalefac_compress in an MPEG-2 frame with intensity stereo, which
+	// picks the intensity ratios.
+	IntensityScale int
 }
 
 var scalefacSizesMpeg1 = [16][2]int{
@@ -74,6 +78,34 @@ func initSlen() (nSlen2 [512]int) {
 				n := k + j*4 + i*20
 				nSlen2[n+400] = i | (j << 3) | (k << 6) | (1 << 12)
 			}
+		}
+	}
+	return
+}
+
+// iSlen2 holds the scale factor lengths of the right channel of MPEG-2
+// frames with intensity stereo (ISO/IEC 13818-3, 2.4.3.2), indexed by
+// scalefac_compress / 2, in the layout of nSlen2.
+var iSlen2 = initISlen()
+
+func initISlen() (t [256]int) {
+	for i := 0; i < 5; i++ {
+		for j := 0; j < 6; j++ {
+			for k := 0; k < 6; k++ {
+				t[k+j*6+i*36] = i | j<<3 | k<<6 | 3<<12
+			}
+		}
+	}
+	for i := 0; i < 4; i++ {
+		for j := 0; j < 4; j++ {
+			for k := 0; k < 4; k++ {
+				t[k+j*4+i*16+180] = i | j<<3 | k<<6 | 4<<12
+			}
+		}
+	}
+	for i := 0; i < 4; i++ {
+		for j := 0; j < 3; j++ {
+			t[j+i*3+244] = i | j<<3 | 5<<12
 		}
 	}
 	return
@@ -121,8 +153,16 @@ func getScaleFactorsMpeg2(m *bits.Bits, header frameheader.FrameHeader, sideInfo
 
 	for ch := 0; ch < nch; ch++ {
 		part_2_start := m.BitPos()
-		slen := nSlen2[sideInfo.ScalefacCompress[0][ch]]
-		sideInfo.Preflag[0][ch] = (slen >> 15) & 0x1
+		sfc := sideInfo.ScalefacCompress[0][ch]
+		var slen int
+		if ch == 1 && header.UseIntensityStereo() {
+			slen = iSlen2[(sfc>>1)&0xFF]
+			md.IntensityScale = sfc & 1
+			sideInfo.Preflag[0][ch] = 0
+		} else {
+			slen = nSlen2[sfc&0x1FF]
+			sideInfo.Preflag[0][ch] = (slen >> 15) & 0x1
+		}
 
 		n := 0
 		if sideInfo.BlockType[0][ch] == 2 {
