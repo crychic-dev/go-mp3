@@ -46,6 +46,9 @@ type Frame struct {
 	mainDataBits *bits.Bits
 	store        [2][32][18]float32
 	v_vec        [2][1024]float32
+	// silent marks a frame whose main data begins in frames not read; it
+	// decodes to silence.
+	silent bool
 }
 
 type FullReader interface {
@@ -92,7 +95,8 @@ func Read(source FullReader, position int64, prev *Frame) (frame *Frame, startPo
 		prevM = prev.mainDataBits
 	}
 	md, mdb, err := maindata.Read(source, prevM, h, si)
-	if err != nil {
+	silent := err == maindata.ErrReservoir
+	if err != nil && !silent {
 		return nil, 0, err
 	}
 	nf := &Frame{
@@ -100,6 +104,7 @@ func Read(source FullReader, position int64, prev *Frame) (frame *Frame, startPo
 		sideInfo:     si,
 		mainData:     md,
 		mainDataBits: mdb,
+		silent:       silent,
 	}
 	if prev != nil {
 		nf.store = prev.store
@@ -114,6 +119,9 @@ func (f *Frame) SamplingFrequency() (int, error) {
 
 func (f *Frame) Decode() []byte {
 	out := make([]byte, f.header.BytesPerFrame())
+	if f.silent {
+		return out
+	}
 	nch := f.header.NumberOfChannels()
 	for gr := 0; gr < f.header.Granules(); gr++ {
 		for ch := 0; ch < nch; ch++ {

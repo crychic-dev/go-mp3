@@ -15,6 +15,7 @@
 package maindata
 
 import (
+	"errors"
 	"fmt"
 	"io"
 
@@ -27,6 +28,11 @@ import (
 type FullReader interface {
 	ReadFull([]byte) (int, error)
 }
+
+// ErrReservoir reports a frame whose main data begins in frames before
+// the ones read: the first frames after a seek. The frame cannot be
+// decoded, but its main data is kept for the frames after it.
+var ErrReservoir = errors.New("mp3: main data begins in frames not read")
 
 // A MainData is MPEG1 Layer 3 Main Data.
 type MainData struct {
@@ -133,10 +139,12 @@ func Read(source FullReader, prev *bits.Bits, header frameheader.FrameHeader, si
 	// two frames. main_data_begin indicates how many bytes from previous
 	// frames that should be used. This buffer is later accessed by the
 	// Bits function in the same way as the side info is.
-	m, err := read(source, prev, main_data_size, sideInfo.MainDataBegin)
+	m, missing, err := read(source, prev, main_data_size, sideInfo.MainDataBegin)
 	if err != nil {
-		// This could be due to not enough data in reservoir
 		return nil, nil, err
+	}
+	if missing {
+		return nil, m, ErrReservoir
 	}
 
 	if header.LowSamplingFrequency() == 1 {
@@ -301,37 +309,33 @@ func getScaleFactorsMpeg1(nch int, m *bits.Bits, header frameheader.FrameHeader,
 	return md, m, nil
 }
 
-func read(source FullReader, prev *bits.Bits, size int, offset int) (*bits.Bits, error) {
-	if size > 1500 {
-		return nil, fmt.Errorf("mp3: size = %d", size)
+// read reads the main data of a frame and puts the offset bytes of the
+// frames before in front of it. missing reports that those bytes are not
+// all there.
+func read(source FullReader, prev *bits.Bits, size int, offset int) (*bits.Bits, bool, error) {
+	if size > 1500 || size < 0 {
+		return nil, false, fmt.Errorf("mp3: size = %d", size)
 	}
-	// Check that there's data available from previous frames if needed
-	if prev != nil && offset > prev.LenInBytes() {
-		// No, there is not, so we skip decoding this frame, but we have to
-		// read the main_data bits from the bitstream in case they are needed
-		// for decoding the next frame.
-		buf := make([]byte, size)
-		if n, err := source.ReadFull(buf); n < size {
-			if err == io.EOF {
-				return nil, &consts.UnexpectedEOF{At: "maindata.Read (1)"}
-			}
-			return nil, err
-		}
-		// TODO: Define a special error and enable to continue the next frame.
-		return bits.Append(prev, buf), nil
-	}
-	// Copy data from previous frames
-	vec := []byte{}
-	if prev != nil {
-		vec = prev.Tail(offset)
-	}
-	// Read the main_data from file
 	buf := make([]byte, size)
 	if n, err := source.ReadFull(buf); n < size {
 		if err == io.EOF {
-			return nil, &consts.UnexpectedEOF{At: "maindata.Read (2)"}
+			return nil, false, &consts.UnexpectedEOF{At: "maindata.Read"}
 		}
-		return nil, err
+		return nil, false, err
 	}
-	return bits.New(append(vec, buf...)), nil
+	var vec []byte
+	missing := offset > 0 && (prev == nil || offset > prev.LenInBytes())
+	switch {
+	case missing && prev != nil:
+		// Keep what there is for the frames after this one; they reach
+		// back 511 bytes at most.
+		tail := prev.LenInBytes()
+		if tail > 512 {
+			tail = 512
+		}
+		vec = prev.Tail(tail)
+	case !missing && prev != nil:
+		vec = prev.Tail(offset)
+	}
+	return bits.New(append(append([]byte(nil), vec...), buf...)), missing, nil
 }
